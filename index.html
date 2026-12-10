@@ -1269,29 +1269,6 @@ body.rm_lock .totop-fab{opacity:0;visibility:hidden}
   .favstar .fs-n{font-size:11.4px}
 }
 
-/* ══ 히어로 🔥 핫딜 버튼 — 충남 두 헤더 버튼을 한 덩어리로, 통합허브 버튼 바로 오른쪽 ══ */
-.hero-hubgroup{display:flex;align-items:center;gap:8px;min-width:0}
-.hero-hubgroup .hero-hub{margin-top:0}
-.hero-hotdeal{background:linear-gradient(135deg,#e2490f 0%,#c02a0b 100%);border-color:rgba(255,255,255,.46);
-  box-shadow:0 6px 18px rgba(140,40,8,.34)}
-.hero-hotdeal .hb-ic{font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji","Twemoji Mozilla",sans-serif}
-@media(hover:hover){.hero-hotdeal:hover{background:linear-gradient(135deg,#ef5a17 0%,#c8240b 100%);border-color:rgba(255,255,255,.66)}}
-.hero-hotdeal:focus-visible{outline:2px solid #ffe08a;outline-offset:2px}
-@media(max-width:560px){
-  .hero-hubgroup{gap:6px}
-  .hero-hotdeal{padding:7px 12px 7px 10px;font-size:12.4px;gap:6px}
-}
-@media(max-width:400px){
-  .hero-hubgroup{gap:5px}
-  .hero-hotdeal{padding:6px 10px 6px 8px;font-size:11.8px;gap:5px}
-}
-@media(max-width:365px){
-  .hero-hubgroup{gap:4px}
-  .hero-hub{padding:6px 9px 6px 8px;font-size:11.2px;gap:5px}
-  .hero-hotdeal{padding:6px 9px 6px 8px;font-size:11.2px;gap:4px}
-  .hero-hotdeal .hb-ar,.hero-hubgroup .hero-hub .hb-ar{display:none}
-}
-
 /* ══ 🔥 오늘특가 탭 — 다른 8개 탭과 확실히 구분되는 따뜻한 오렌지/레드 ══ */
 .tab.tab-hot{background:#fff4ea;border-color:#f4b98c;color:#a63d0d;font-weight:750}
 .tab.tab-hot .ic{opacity:.85}
@@ -1367,14 +1344,9 @@ body.rm_lock .totop-fab{opacity:0;visibility:hidden}
         <button class="install hero-install" id="installBtn" type="button" aria-label="홈 화면에 추가"><span class="hi-ic" aria-hidden="true">📲</span><span class="hi-tx">홈 화면 추가</span><span class="hi-st" aria-hidden="true">설치</span></button>
       </div>
       <div class="hero-hubrow">
-        <div class="hero-hubgroup">
-          <a class="hero-hub" href="https://seosan-info.github.io/" aria-label="충남 통합생활정보로 이동">
-            <span class="hb-ic" aria-hidden="true">🏠</span><span class="hb-tx">충남 통합생활정보</span><span class="hb-ar" aria-hidden="true">→</span>
-          </a>
-          <a class="hero-hub hero-hotdeal" id="hotdealBtn" data-hotdeal-link="1" href="https://seosan-info.github.io/hotdeal/" target="_blank" rel="noopener noreferrer" aria-label="오늘의 핫딜 — 쿠팡 골드박스·카테고리 특가 모아보기 (새 탭)">
-            <span class="hb-ic" aria-hidden="true">🔥</span><span class="hb-tx">핫딜 특가</span><span class="hb-ar" aria-hidden="true">→</span>
-          </a>
-        </div>
+        <a class="hero-hub" href="https://seosan-info.github.io/" aria-label="충남 통합생활정보로 이동">
+          <span class="hb-ic" aria-hidden="true">🏠</span><span class="hb-tx">충남 통합생활정보</span><span class="hb-ar" aria-hidden="true">→</span>
+        </a>
         <button class="favstar" id="favstar" type="button" aria-pressed="false" aria-label="즐겨찾기 보기"><span class="fs-ic" aria-hidden="true">☆</span><span class="fs-n" id="favstarn">0</span></button>
       </div>
     </div>
@@ -1854,16 +1826,6 @@ function statTab(tab){
     statSend(o);
   }catch(e){}
 }
-/* 히어로 🔥 핫딜 버튼 클릭 — site_stats/sungyeon/tabs/hotdeal_banner 에 누적
-   (site_stats 는 tabs 하위만 쓰기가 열려 있어 새 최상위 키는 권한이 막힌다.
-    오늘특가 탭 자체의 클릭은 기존대로 tabs/hotdeal 이 센다.) */
-function statHotdealClick(){
-  try{
-    if (statOff()) return;
-    statSend({'tabs/hotdeal_banner': {'.sv':{increment:1}}});
-  }catch(e){}
-}
-
 const el = {
   q: document.getElementById('q'),
   clear: document.getElementById('clear'),
@@ -4158,9 +4120,6 @@ if (el.favstar) el.favstar.addEventListener('click', () => {
     selectTier('fav');
   }
 });
-/* 히어로 🔥 핫딜 버튼 → hotdeal 사이트(새 탭). 누르는 순간 클릭 수만 남기고 이동은 그대로 둔다. */
-const hotdealBtn = document.getElementById('hotdealBtn');
-if (hotdealBtn) hotdealBtn.addEventListener('click', () => { try{ statHotdealClick(); }catch(e){} });
 el.list.addEventListener('click', e => {
   const tm = e.target.closest('.tmore');
   if (tm){

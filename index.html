@@ -2574,6 +2574,71 @@ function rtScanDir(d){
   });
 }
 
+
+/* ── action=fastest — 서버 한 방 조회 + 접속 즉시 프리페치 ──────────────────
+   Worker v3.1(?action=fastest)이 정류장 한 곳의 BIS 도착정보와 실시간 GPS 역산을
+   서버에서 한 번에 계산해 준다(엣지 캐시 20초 → 같은 정류장 다시 조회 0.05초대).
+   · 예전에는 방향마다 노선 수십 개를 브라우저에서 각각 불러 GPS 를 훑었다 — 이제 방향별 1~2회.
+   · 진행 중인 요청을 그대로 돌려주어(RTF.wait) 프리페치와 탭 클릭이 중복 호출하지 않는다. */
+const RTF = { api:'https://seosan-bus.aitalk-private.workers.dev/', wait:{} };
+const RTF_END = '힐스테이트';           /* 성연 종점 — skipEnd/onlyEnd 필터에 쓰는 이름 */
+function rtfUrl(nodeId, extra){
+  const q = new URLSearchParams();
+  q.set('action', 'fastest');
+  q.set('nodeId', nodeId);
+  q.set('cityCode', RTOP.city);
+  q.set('limit', '12');
+  q.set('offset', String((extra && extra.offset) || 0));
+  if (extra && extra.skipEnd) q.set('skipEnd', RTF_END);
+  if (extra && extra.onlyEnd) q.set('onlyEnd', RTF_END);
+  return RTF.api + '?' + q.toString();
+}
+function rtfFetch(nodeId, extra){
+  const key = nodeId + '|' + ((extra && extra.skipEnd) ? 's' : '') + ((extra && extra.onlyEnd) ? 'o' : '') + '|' + ((extra && extra.offset) || 0);
+  if (RTF.wait[key]) return RTF.wait[key];
+  const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const tm = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch(e){} }, 18000) : null;
+  const opt = { cache:'no-store' };
+  if (ctrl) opt.signal = ctrl.signal;
+  const p = fetch(rtfUrl(nodeId, extra), opt)
+    .then(r => { if (tm) clearTimeout(tm); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(j => {
+      if (!j || j.ok !== true) throw new Error('fastest');
+      const part = (j.parts && j.parts[0]) || { nodeId:nodeId, arvl:(j.arvl || []), buses:(j.buses || []) };
+      return {
+        bis:(part.arvl || []).map(a => ({ no:String(a.no == null ? '' : a.no).trim(),
+          sec:Math.max(0, Number(a.sec) || 0), stops:isFinite(Number(a.stops)) ? Number(a.stops) : null,
+          dest:String(a.dest || '') })),
+        gps:(part.buses || []).map(b => ({ no:String(b.no == null ? '' : b.no).trim(), rid:String(b.rid || ''),
+          away:Number(b.away) || 0, min:Number(b.min) || 1, cur:String(b.cur || ''),
+          veh:String(b.veh || ''), dest:String(b.dest || '') })),
+        part:part
+      };
+    });
+  const done = p.then(v => { delete RTF.wait[key]; return v; },
+    e => { if (tm) clearTimeout(tm); delete RTF.wait[key]; throw e; });
+  RTF.wait[key] = done;
+  return done;
+}
+/* 방향 하나 → { bis, gps, err } (스캔 정류장이 여럿이면 동시에 부르고 합친다) */
+function rtFastDir(d){
+  const parts = (d.scan || []).length ? d.scan : [{ node:d.node }];
+  return Promise.all(parts.map(pt => rtfFetch(pt.node, pt).catch(() => null))).then(list => {
+    const bis = [], gps = [], seenB = {}, seenG = {};
+    list.forEach(v => {
+      if (!v) return;
+      v.bis.forEach(a => { if (!a.no) return; bis.push(a); });
+      v.gps.forEach(b => { if (!b.no) return; const k = b.rid + ':' + b.away; if (seenG[k]) return; seenG[k] = 1; gps.push(b); });
+    });
+    bis.sort((a, b) => a.sec - b.sec);
+    gps.sort((a, b) => a.away - b.away);
+    const bisNo = {}, outB = [], outG = [];
+    bis.forEach(a => { const k = String(a.no).replace(/\*/g, ''); if (seenB[k]) return; seenB[k] = 1; outB.push(a); });
+    outB.forEach(a => { bisNo[String(a.no).replace(/\*/g, '')] = 1; });
+    gps.forEach(b => { if (bisNo[String(b.no).replace(/\*/g, '')]) return; if (outG.length < 3) outG.push(b); });
+    return { bis:outB.slice(0, 3), gps:outG, err:false };
+  });
+}
 /* 공식 시간표에서 지금 이후 가장 가까운 편 최대 3개 (없으면 내일 첫차부터) */
 function rtTimetable(rows){
   const now = rtClock();
@@ -2652,6 +2717,17 @@ function rtTopSave(node, res){
 function rtPrefetch(){
   if (RTOP.pre) return;
   RTOP.pre = 1;
+  /* ① 접속 1.5초 뒤 기본 화면(가는 편·오는 편)의 실시간 도착을 미리 받아 둔다.
+        탭을 누르면 rtTopCache(45초)로 곧바로 그리고, 서버 엣지 캐시도 함께 데운다. */
+  setTimeout(() => {
+    try {
+      RTOP.dirs.forEach(d => rtFastDir(d).then(res => {
+        res.tt = rtTimetable(d.rows);
+        rtTopSave(d.node, { bis:res.bis, gps:res.gps, tt:res.tt });
+      }).catch(() => {}));
+    } catch(e){}
+  }, 0);
+  /* ② 폴백 경로가 쓸 경유 노선·정류장 순서 캐시(12h·6h)는 조금 뒤에 */
   setTimeout(() => {
     try {
       const nodes = [];
@@ -2660,7 +2736,7 @@ function rtPrefetch(){
         rtEach((rts || []).slice(0, 6), 2, r => rtRouteStops(r.id).catch(() => []))
       )).catch(() => {});
     } catch(e){}
-  }, 2000);
+  }, 2500);
 }
 function rtCard(d, res){
   res = res || {};
@@ -2900,8 +2976,8 @@ function rtPickLoad(opts){
   const btn = document.getElementById('rtopRf');
   if (btn) btn.disabled = true;
   const nodes = RTOP.pick.nodes.slice(0, 2);
-  if (!(opts && opts.silent)) grid.innerHTML = nodes.map(n => rtPickCard(n, { loading:true })).join('');
-  Promise.all(nodes.map(n => rtNodeTop(n)))
+  if (!(opts && opts.silent)) grid.innerHTML = nodes.map(n => rtPickCard(n, rtTopCache(n.id, 45e3) || { loading:true })).join('');
+  Promise.all(nodes.map(n => rtfFetch(n.id, {}).then(v => ({ bis:v.bis.slice(0, 3), gps:v.gps.slice(0, 3) })).catch(() => rtNodeTop(n))))
     .then(res => rtPickPaint(nodes, res))
     .catch(() => rtPickPaint(nodes, nodes.map(() => ({ bis:[], gps:[], err:true }))))
     .then(() => { RTOP.busy = false; if (btn) btn.disabled = false; });
@@ -3049,7 +3125,7 @@ function rtopShell(){
     + RT_HUBS.map((h, i) => '<button type="button" class="rthub" data-rt-hub="' + i + '" aria-pressed="false">' + rtEsc(h.t) + '</button>').join('')
     + '</div></div>'
     + '<p class="rtsel" id="rtopSel" hidden></p>'
-    + '<div class="rtop-grid" id="rtopGrid">' + RTOP.dirs.map(d => rtCard(d, { loading:true })).join('') + '</div>'
+    + '<div class="rtop-grid" id="rtopGrid">' + RTOP.dirs.map(d => rtCard(d, rtTopCache(d.node, 45e3) || { loading:true })).join('') + '</div>'
     + '<p class="rtop-upd"><span class="rtop-src">실시간 GPS 위치로 계산 · 1정거장 ≈ 1.5분</span>최종 업데이트 <b id="rtopAt">확인 중</b></p>'
     + '</section>';
 }
@@ -3073,6 +3149,20 @@ function rtPaint(results){
   const at = document.getElementById('rtopAt');
   if (at) at.textContent = rtHHMM(now.h, now.m);
 }
+function rtFastAll(){
+  return Promise.all(RTOP.dirs.map(d => rtFastDir(d)));
+}
+/* 폴백 — fastest 가 응답하지 않을 때만 도는 예전 경로(BIS + 노선별 GPS 역산) */
+function rtLegacyAll(){
+  return Promise.all(RTOP.dirs.map((d, i) => {
+    const bis = rtFetch(d.node)
+      .then(list => (list && list.length) ? { bis:list, gps:[], err:false } : null)
+      .catch(() => null);
+    const scan = rtScanDir(d).then(gps => ({ bis:[], gps:gps, err:false }))
+      .catch(() => ({ bis:[], gps:[], err:true }));
+    return bis.then(res => res || scan).catch(() => ({ bis:[], gps:[], err:true }));
+  }));
+}
 function rtopLoad(opts){
   if (RTOP.mode === 'stop') return rtPickLoad(opts);
   const grid = document.getElementById('rtopGrid');
@@ -3088,15 +3178,8 @@ function rtopLoad(opts){
     grid.innerHTML = RTOP.dirs.map((d, i) => rtCard(d, pre[i])).join('');
     grid.dataset.painted = '1';
   }
-  /* ② 도착예정정보(BIS)와 실시간 GPS 역산을 동시에 출발 — 먼저 쓸 수 있는 쪽을 반영 */
-  Promise.all(RTOP.dirs.map((d, i) => {
-    const bis = rtFetch(d.node)
-      .then(list => (list && list.length) ? { bis:list, gps:[], err:false } : null)
-      .catch(() => null);
-    const scan = rtScanDir(d).then(gps => ({ bis:[], gps:gps, err:false }))
-      .catch(() => ({ bis:[], gps:[], err:true }));
-    return bis.then(res => res || scan).catch(() => ({ bis:[], gps:[], err:true }));
-  }))
+  /* ② action=fastest 한 방(방향별) 조회 — 실패하면 기존 BIS+GPS 다중 호출로 폴백 */
+  rtFastAll().catch(() => rtLegacyAll())
     .then(results => {
       results.forEach((res, i) => {
         res.tt = rtTimetable(RTOP.dirs[i].rows);

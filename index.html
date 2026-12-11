@@ -5573,6 +5573,14 @@ main{padding-top:9px;padding-bottom:30px}
         if (keepS.length) br.textContent = keepS.join(' · ');
       }
 
+      /* 할인 카드: 가까운 지점 요약줄과 하단 버튼줄(지점 목록에 이미 링크가 있음)은 들어낸다 */
+      if (card.classList.contains('dcard')){
+        var br0 = card.querySelector('.braddr');
+        if (br0 && br0.parentNode) br0.parentNode.removeChild(br0);
+        var acts0 = card.querySelector('.acts');
+        if (acts0 && acts0.parentNode) acts0.parentNode.removeChild(acts0);
+      }
+
       /* '● 지금 영업중' 배지를 이름 오른쪽으로 */
       var ob = card.querySelector('.badge.opennow');
       var idBox = card.querySelector('.card-id');

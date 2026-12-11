@@ -2417,7 +2417,7 @@ function rtNormalize(payload){
 
 function rtFetch(node){
   const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => { try{ ctrl.abort(); }catch(e){} }, 8000) : null;
+  const timer = ctrl ? setTimeout(() => { try{ ctrl.abort(); }catch(e){} }, 4500) : null;
   const opt = { cache:'no-store' };
   if (ctrl) opt.signal = ctrl.signal;
   return fetch(RTOP.api + encodeURIComponent(node) + '&_=' + Date.now(), opt)
@@ -2431,7 +2431,7 @@ function rtTag(path, params){
   const q = new URLSearchParams();
   for (const k in params) if (params[k] != null) q.set(k, params[k]);
   const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => { try{ ctrl.abort(); }catch(e){} }, 9000) : null;
+  const timer = ctrl ? setTimeout(() => { try{ ctrl.abort(); }catch(e){} }, 4500) : null;
   const opt = { cache:'no-store' };
   if (ctrl) opt.signal = ctrl.signal;
   return fetch(RTOP.tag + path + '&' + q.toString() + '&_=' + Date.now(), opt)
@@ -2527,26 +2527,27 @@ function rtScanPart(part){
   return rtNodeRoutes(part.node).then(routes => {
     const endRe = /힐스테이트/;
     const use = routes.filter(r => part.onlyEnd ? endRe.test(r.e) : !(part.skipEnd && endRe.test(r.e)));
-    return rtEach(use.slice(0, 28), 6, r =>
-      rtGpsList(r.id).then(locs => {
-        if (!locs || !locs.length) return [];
-        return rtRouteStops(r.id).then(st => {
-          if (!st || !st.length) return [];
-          const out = [];
-          st.forEach(s => {
-            if (s.id !== part.node) return;
-            locs.forEach(b => {
-              const o = Number(b.nodeord);
-              if (!o) return;
-              const away = s.ord - o;
-              if (away < 0 || away > 45) return;
-              out.push({ no:r.no, rid:r.id, away:away, min:Math.max(1, Math.round(away * 1.5)),
-                cur:String(b.nodenm || '').trim(), veh:String(b.vehicleno || ''), dest:r.e });
-            });
-          });
-          return out;
+    /* 정류장 순서와 실시간 차량 위치를 노선마다 동시에 받는다 (동시 10개) */
+    return rtEach(use.slice(0, 28), 10, r => Promise.all([
+      rtGpsList(r.id).catch(() => []),
+      rtRouteStops(r.id).catch(() => [])
+    ]).then(pair => {
+      const locs = pair[0] || [], st = pair[1] || [];
+      if (!locs.length || !st.length) return [];
+      const out = [];
+      st.forEach(s => {
+        if (s.id !== part.node) return;
+        locs.forEach(b => {
+          const o = Number(b.nodeord);
+          if (!o) return;
+          const away = s.ord - o;
+          if (away < 0 || away > 45) return;
+          out.push({ no:r.no, rid:r.id, away:away, min:Math.max(1, Math.round(away * 1.5)),
+            cur:String(b.nodenm || '').trim(), veh:String(b.vehicleno || ''), dest:r.e });
         });
-      })
+      });
+      return out;
+    })
     ).then(lists => {
       const all = [];
       lists.forEach(l => (l || []).forEach(x => all.push(x)));
@@ -2631,6 +2632,34 @@ function rtGpsRow(it){
     + (cur ? '<span class="rtcur">' + rtEsc(cur) + '</span>' : '') + '</span>'
     + '<span class="rteat' + (away <= 1 ? ' now' : '') + '">' + eat + '</span>'
     + '</li>';
+}
+/* ── 0초 선표시용 캐시 ──────────────────────────────────────────
+   방향별 마지막 결과를 남겨, 버스 탭을 다시 열면 네트워크를 기다리지 않고
+   곧바로 지난 도착 순서(45초 안)를 그린 뒤 실시간이 오면 카드만 바꾼다. */
+function rtTopKey(node){ return 'sungyeon_rt_top_' + node; }
+function rtTopCache(node, ttl){
+  try {
+    const o = JSON.parse(localStorage.getItem(rtTopKey(node)) || 'null');
+    if (o && o.v && (ttl == null || Date.now() - o.t < ttl)) return o.v;
+  } catch(e){}
+  return null;
+}
+function rtTopSave(node, res){
+  try { if (res) localStorage.setItem(rtTopKey(node), JSON.stringify({ t:Date.now(), v:res })); } catch(e){}
+}
+/* 버스 탭을 누르기 전에 경유 노선·정류장 순서 캐시를 미리 받아 둔다 */
+function rtPrefetch(){
+  if (RTOP.pre) return;
+  RTOP.pre = 1;
+  setTimeout(() => {
+    try {
+      const nodes = [];
+      RTOP.dirs.forEach(d => (d.scan || []).forEach(p => { if (nodes.indexOf(p.node) < 0) nodes.push(p.node); }));
+      rtEach(nodes, 2, nd => rtNodeRoutes(nd).catch(() => []).then(rts =>
+        rtEach((rts || []).slice(0, 28), 8, r => rtRouteStops(r.id).catch(() => []))
+      )).catch(() => {});
+    } catch(e){}
+  }, 1500);
 }
 function rtCard(d, res){
   res = res || {};
@@ -3052,23 +3081,26 @@ function rtopLoad(opts){
   const btn = document.getElementById('rtopRf');
   const at = document.getElementById('rtopAt');
   if (btn) btn.disabled = true;
-  if (!(opts && opts.silent)){
-    grid.innerHTML = RTOP.dirs.map(d => rtCard(d, { loading:true })).join('');
-    if (at) at.textContent = '확인 중';
+  /* ① 0초 선표시 — 직전 결과(45초)나 공식 시간표로 곧바로 그리고, 상태 띠만 '확인 중' */
+  if (!(opts && opts.silent) || !grid.dataset.painted){
+    const pre = RTOP.dirs.map(d => rtTopCache(d.node, 45e3) || { bis:[], gps:[], tt: rtTimetable(d.rows), loading:true });
+    grid.innerHTML = RTOP.dirs.map((d, i) => rtCard(d, pre[i])).join('');
+    grid.dataset.painted = '1';
   }
-  /* 1) 정류소 도착예정정보 → 2) 비어 있으면 실시간 GPS 위치로 역산 */
-  Promise.all(RTOP.dirs.map((d, i) =>
-      rtFetch(d.node)
-        .then(list => (list && list.length) ? { bis:list, gps:[], err:false } : null)
-        .catch(() => null)
-        .then(res => {
-          if (res) return res;
-          return rtScanDir(d).then(gps => ({ bis:[], gps:gps, err:false }))
-            .catch(() => ({ bis:[], gps:[], err:true }));
-        })
-    ))
+  /* ② 도착예정정보(BIS)와 실시간 GPS 역산을 동시에 출발 — 먼저 쓸 수 있는 쪽을 반영 */
+  Promise.all(RTOP.dirs.map((d, i) => {
+    const bis = rtFetch(d.node)
+      .then(list => (list && list.length) ? { bis:list, gps:[], err:false } : null)
+      .catch(() => null);
+    const scan = rtScanDir(d).then(gps => ({ bis:[], gps:gps, err:false }))
+      .catch(() => ({ bis:[], gps:[], err:true }));
+    return bis.then(res => res || scan).catch(() => ({ bis:[], gps:[], err:true }));
+  }))
     .then(results => {
-      results.forEach((res, i) => { res.tt = rtTimetable(RTOP.dirs[i].rows); });
+      results.forEach((res, i) => {
+        res.tt = rtTimetable(RTOP.dirs[i].rows);
+        rtTopSave(RTOP.dirs[i].node, { bis:res.bis, gps:res.gps, tt:res.tt });
+      });
       rtPaint(results);
     })
     .catch(() => {
@@ -4701,6 +4733,7 @@ el.tabs.addEventListener('click', e => {
 updateFavButtons();
 
 renderAll();
+setTimeout(function(){ try{ rtPrefetch(); }catch(e){} }, 1500);
 try{ statMeSetup(); }catch(e){}
 try{ statView(); }catch(e){}
 

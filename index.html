@@ -2636,7 +2636,17 @@ function rtFastDir(d){
     bis.forEach(a => { const k = String(a.no).replace(/\*/g, ''); if (seenB[k]) return; seenB[k] = 1; outB.push(a); });
     outB.forEach(a => { bisNo[String(a.no).replace(/\*/g, '')] = 1; });
     gps.forEach(b => { if (bisNo[String(b.no).replace(/\*/g, '')]) return; if (outG.length < 3) outG.push(b); });
-    return { bis:outB.slice(0, 3), gps:outG, err:false };
+    const res = { bis:outB.slice(0, 3), gps:outG, err:false };
+    if (res.bis.length || res.gps.length) return res;
+    /* 실시간으로 잡히는 차량이 없으면 BIS 도착정보 1회로 보완(방향 대표 정류장) */
+    return rtTag('ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList',
+      { cityCode:RTOP.city, nodeId:d.node, numOfRows:20 }).then(list => {
+      const bis = (list || []).map(it => ({ no:String(it.routeno == null ? '' : it.routeno).trim(),
+        sec:Math.max(0, Number(it.arrtime) || 0),
+        stops:isFinite(Number(it.arrprevstationcnt)) ? Number(it.arrprevstationcnt) : null,
+        dest:String(it.routeDestNm || '') })).filter(x => x.no).sort((a, b) => a.sec - b.sec);
+      return { bis:bis.slice(0, 3), gps:[], err:false };
+    }).catch(() => res);
   });
 }
 /* 공식 시간표에서 지금 이후 가장 가까운 편 최대 3개 (없으면 내일 첫차부터) */

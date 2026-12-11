@@ -2432,7 +2432,7 @@ function rtTag(path, params){
   for (const k in params) if (params[k] != null) q.set(k, params[k]);
   const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
   /* 정류장 전체·노선 정류장 목록은 길게, 개별 노선 조회는 짧게 */
-  const ms = /getSttnNoList|getRouteAcctoThrghSttnList|getSttnThrghRouteList/.test(path) ? 9000 : 4500;
+  const ms = /getSttnNoList/.test(path) ? 9000 : (/getSttnThrghRouteList|getRouteAcctoThrghSttnList/.test(path) ? 6000 : 4500);
   const timer = ctrl ? setTimeout(() => { try{ ctrl.abort(); }catch(e){} }, ms) : null;
   const opt = { cache:'no-store' };
   if (ctrl) opt.signal = ctrl.signal;
@@ -2529,26 +2529,24 @@ function rtScanPart(part){
   return rtNodeRoutes(part.node).then(routes => {
     const endRe = /힐스테이트/;
     const use = routes.filter(r => part.onlyEnd ? endRe.test(r.e) : !(part.skipEnd && endRe.test(r.e)));
-    /* 정류장 순서와 실시간 차량 위치를 노선마다 동시에 받는다 (동시 10개) */
-    return rtEach(use.slice(0, 28), 10, r => Promise.all([
-      rtGpsList(r.id).catch(() => []),
-      rtRouteStops(r.id).catch(() => [])
-    ]).then(pair => {
-      const locs = pair[0] || [], st = pair[1] || [];
-      if (!locs.length || !st.length) return [];
-      const out = [];
-      st.forEach(s => {
-        if (s.id !== part.node) return;
-        locs.forEach(b => {
+    /* 정류장 순서는 6시간 캐시 — 이 정류장을 지나는 노선만 실시간 차량 위치를 조회한다 */
+    return rtEach(use.slice(0, 28), 8, r => rtRouteStops(r.id).catch(() => []).then(st => {
+      if (!st || !st.length) return [];
+      let hit = -1;
+      for (let k = 0; k < st.length; k++){ if (st[k].id === part.node){ hit = k; break; } }
+      if (hit < 0) return [];
+      return rtGpsList(r.id).catch(() => []).then(locs => {
+        const out = [];
+        (locs || []).forEach(b => {
           const o = Number(b.nodeord);
           if (!o) return;
-          const away = s.ord - o;
+          const away = st[hit].ord - o;
           if (away < 0 || away > 45) return;
           out.push({ no:r.no, rid:r.id, away:away, min:Math.max(1, Math.round(away * 1.5)),
             cur:String(b.nodenm || '').trim(), veh:String(b.vehicleno || ''), dest:r.e });
         });
+        return out;
       });
-      return out;
     })
     ).then(lists => {
       const all = [];
@@ -2658,10 +2656,10 @@ function rtPrefetch(){
       const nodes = [];
       RTOP.dirs.forEach(d => (d.scan || []).forEach(p => { if (nodes.indexOf(p.node) < 0) nodes.push(p.node); }));
       rtEach(nodes, 2, nd => rtNodeRoutes(nd).catch(() => []).then(rts =>
-        rtEach((rts || []).slice(0, 28), 8, r => rtRouteStops(r.id).catch(() => []))
+        rtEach((rts || []).slice(0, 6), 2, r => rtRouteStops(r.id).catch(() => []))
       )).catch(() => {});
     } catch(e){}
-  }, 1500);
+  }, 2000);
 }
 function rtCard(d, res){
   res = res || {};

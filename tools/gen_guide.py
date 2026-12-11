@@ -387,6 +387,8 @@ class Site:
         self.deals_updated = deals.get("updated") or self.updated
         self.bus = self.data.get("bus")
         self.routes_json = load_routes_json(repo)
+        self.src = (repo / "index.html").read_text(encoding="utf-8")
+        self.bus_js = bus_js_sections(self.src)
         self.tabs = self._tab_counts()
         self.dong_of = {}
         self.dongs = OrderedDict()
@@ -494,7 +496,7 @@ class Site:
             "trip": len(self.kids),
             "event": len(self.events),
             "deal": len(self.brands),
-            "bus": 1 if (has_bus(self.bus) or self.routes_json) else 0,
+            "bus": 1 if (has_bus(self.bus) or self.routes_json or self.bus_js) else 0,
         }
         return t
 
@@ -1575,6 +1577,167 @@ def _table(headers, rows, cls=""):
     return "\n".join(out)
 
 
+def _js_bracket(src: str, start: int):
+    """start 위치의 '[' 에서 짝이 맞는 ']' 까지 잘라 돌려준다."""
+    depth = 0
+    instr = False
+    esc = False
+    for p in range(start, len(src)):
+        c = src[p]
+        if instr:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                instr = False
+            continue
+        if c == '"':
+            instr = True
+        elif c == "[":
+            depth += 1
+        elif c == "]":
+            depth -= 1
+            if depth == 0:
+                return src[start:p + 1]
+    return None
+
+
+def _safe_arr(src: str, name: str) -> list:
+    """JSON 리터럴이 아닌 상수(따옴표 없는 키 등)는 조용히 건너뛴다."""
+    try:
+        return _extract_array(src, name) or []
+    except Exception:
+        return []
+
+
+def _hubs_from_src(src: str) -> list:
+    """NS_HUBS / RT_HUBS(따옴표 없는 키)에서 거점 이름과 정류장 이름을 뽑는다."""
+    for name in ("NS_HUBS", "RT_HUBS"):
+        m = re.search(r"const\s+" + name + r"\s*=\s*\[", src)
+        if not m:
+            continue
+        arr = _js_bracket(src, m.end() - 1)
+        if not arr:
+            continue
+        out = []
+        for om in re.finditer(r"\{([^{}]*)\}", arr):
+            body = om.group(1)
+            tn = re.search(r"\bt\s*:\s*'([^']*)'", body) or re.search(r'"t"\s*:\s*"([^"]*)"', body)
+            if not tn:
+                continue
+            ns = []
+            nm = re.search(r'(?:"ns"|\bns)\s*:\s*\[([^\]]*)\]', body)
+            if nm:
+                ns = [a or b for a, b in re.findall(r"'([^']*)'|\"([^\"]*)\"", nm.group(1))]
+            out.append({"t": tn.group(1), "ns": ns})
+        if out:
+            return out
+    return []
+
+
+def bus_js_sections(src: str) -> list:
+    """index.html 안 버스 자료(JS 상수)를 표 섹션으로 바꾼다.
+
+    DATA.bus 가 아니라 페이지 스크립트 상수로 노선·시각을 들고 있는 곳
+    (성연 BUS_CITY·TERM_ROUTES, 세종 SEJONG_ROUTES·TERM_ROUTES·RAIL)을 위해
+    원본 index.html 을 그대로 읽어 표로 옮긴다. 자료가 바뀌면 다시 돌리면 된다.
+    """
+    secs = []
+
+    def add(title, note, headers, rows):
+        if rows:
+            secs.append((title, note, _table(headers, rows)))
+
+    # 1) 노선 단위 첫차·막차·배차 (세종 SEJONG_ROUTES)
+    routes = [r for r in _safe_arr(src, "const SEJONG_ROUTES")
+              if isinstance(r, dict) and r.get("no")]
+    if routes:
+        rows = []
+        for r in routes:
+            frm = " · ".join(d.get("from", "") for d in (r.get("dirs") or [])
+                             if isinstance(d, dict) and d.get("from"))
+            rows.append([r.get("no"), r.get("kind"), frm, r.get("first"), r.get("last"),
+                         r.get("head"), r.get("n")])
+        note = ("노선 " + fmt(len(routes)) + "개. " + str(routes[0].get("note") or "")).strip()
+        add("시내버스 노선 — 첫차·막차·배차", note,
+            ["노선", "구분", "기점", "첫차", "막차", "배차", "운행(편)"], rows)
+
+    # 2) 출발 편별 시내버스 시간표 (성연 BUS_CITY)
+    if "const BUS_CITY" in src:
+        bi = src.index("const BUS_CITY")
+        for key in ("fromTerminal", "fromSeongyeon", "fromSejong"):
+            m = re.search(r"\b" + key + r"\s*:\s*\[", src[bi:])
+            if not m:
+                continue
+            arr = _js_bracket(src, bi + m.end() - 1)
+            if not arr:
+                continue
+            rows = re.findall(r"\[\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*\]", arr)
+            if not rows:
+                continue
+            head_txt = src[max(0, bi + m.start() - 420):bi + m.start()]
+            cm = re.findall(r"/\*([^*]*(?:\*(?!/)[^*]*)*)\*/", head_txt)
+            label = re.sub(r"\s+", " ", cm[-1]).strip() if cm else key
+            label = re.sub(r"^[①-⑳]\s*", "", label)
+            label = re.sub(r"^(?:가는|오는) 편\s*[—-]\s*", "", label)
+            label = re.sub(r"\s*\d+편\s*(?:\([^)]*\))?\s*$", "", label).strip()
+            add("시내버스 시간표 — " + label, fmt(len(rows)) + "편.",
+                ["출발", "노선", "경유"], rows)
+
+    # 3) 시외·고속·공항 버스 (성연·세종 TERM_ROUTES)
+    term = [t for t in _safe_arr(src, "const TERM_ROUTES")
+            if isinstance(t, dict) and t.get("dest")]
+    if term:
+        has_board = any(t.get("board") for t in term)
+        has_from = any(t.get("from") for t in term)
+        mid = (["타는 곳"] if has_board else []) + (["출발"] if (has_from and not has_board) else [])
+        headers = ["행선지"] + mid + ["구분", "요금", "소요", "첫차", "막차", "운행(편)"]
+        rows = []
+        for t in term:
+            ts = [x for x in (t.get("times") or []) if isinstance(x, str)]
+            row = {"행선지": t.get("dest"), "타는 곳": t.get("board"), "출발": t.get("from"),
+                   "구분": t.get("kind"), "요금": t.get("fare"), "소요": t.get("dur"),
+                   "첫차": ts[0] if ts else "", "막차": ts[-1] if ts else "", "운행(편)": len(ts)}
+            rows.append([row.get(h) for h in headers])
+        notes = Counter(t.get("note") for t in term if t.get("note"))
+        common = notes.most_common(1)[0] if notes else ("", 0)
+        note = "행선지 " + fmt(len(term)) + "곳."
+        if common[1] * 2 >= len(term):
+            note += " " + common[0]
+        add("시외·고속·공항버스 — 행선지별 출발 시각·요금", note, headers, rows)
+
+    # 4) 기차 구간별 시각 (세종 RAIL)
+    rail = [r for r in _safe_arr(src, "const RAIL")
+            if isinstance(r, dict) and r.get("to")]
+    if rail:
+        rows = [[r.get("from", "") + " → " + r.get("to", ""), "·".join(r.get("kinds") or []),
+                 r.get("first"), r.get("last"), r.get("dur"), r.get("n")] for r in rail]
+        add("기차 — 구간별 첫차·막차",
+            str(rail[0].get("from", "")) + "에서 타는 열차입니다. 소요 시간은 구간 평균입니다.",
+            ["구간", "종류", "첫차", "막차", "소요", "운행(편)"], rows)
+
+    # 5) 터미널 안내 (TERM_INFO)
+    try:
+        ti = _extract_object(src, "const TERM_INFO")
+    except Exception:
+        ti = None
+    if isinstance(ti, dict) and ti.get("name"):
+        bits = " · ".join(x for x in (ti.get("addr"), ti.get("tel"), ti.get("date")) if x)
+        secs.append(("터미널 안내", "",
+                     '<p class="desc">' + esc(ti.get("name")) + " — " + esc(bits) + "</p>"))
+
+    # 6) 실시간 도착 조회 거점 (NS_HUBS / RT_HUBS)
+    hubs = [h for h in _hubs_from_src(src) if h.get("t")]
+    if hubs:
+        rows = [[h.get("t"), " · ".join(h.get("ns") or [])] for h in hubs]
+        add("실시간 도착 조회 거점",
+            "사이트 위쪽 🚌 버스노선표 탭에서 거점을 고르면 지금 오는 버스의 도착 예정을 바로 볼 수 있습니다.",
+            ["거점", "정류장 이름"], rows)
+
+    return secs
+
+
 def _routes_sections(bus):
     """사이트마다 다른 bus 자료 구조를 공통 섹션 목록으로 바꾼다."""
     secs = []  # (제목, 설명, html)
@@ -1743,12 +1906,14 @@ def _routes_sections(bus):
 
 def build_bus_page(site: Site, tabs: list):
     path = "guide/bus/"
-    secs = _routes_sections(site.bus) + routes_json_sections(site.routes_json)
+    secs = _routes_sections(site.bus) + routes_json_sections(site.routes_json) + site.bus_js
     title = f"{site.label} 버스 시간표 — 시내버스 실시간 도착·첫차 막차·시외버스 요금 | {site.label} 생활정보"
     desc = (f"{site.label} 시내버스 시간표와 실시간 도착, 첫차·막차, 시외·고속버스 행선지별 출발 시각과 요금을 정리했습니다. "
             f"버스 탈 때 바로 찾아볼 수 있게 표로 옮겼습니다.")
     h1 = f"{site.label} 버스노선표 — 시내버스·시외버스 시간표"
     lead = f"{site.label}에서 타는 시내버스 노선과 정류장, 시외·고속버스 시간표입니다. 노선·경유지·첫차·막차·요금을 표로 정리했습니다."
+    if site.bus_js:
+        lead += " 실시간 도착은 사이트의 🚌 버스노선표 탭에서 바로 볼 수 있습니다."
     body = []
     for t, note, html in secs:
         body.append(f"<h2>{esc(t)}</h2>")

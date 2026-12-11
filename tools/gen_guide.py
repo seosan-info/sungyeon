@@ -1655,8 +1655,8 @@ def bus_js_sections(src: str) -> list:
     if routes:
         rows = []
         for r in routes:
-            frm = " · ".join(d.get("from", "") for d in (r.get("dirs") or [])
-                             if isinstance(d, dict) and d.get("from"))
+            frm = " · ".join(dict.fromkeys(d.get("from", "") for d in (r.get("dirs") or [])
+                                           if isinstance(d, dict) and d.get("from")))
             rows.append([r.get("no"), r.get("kind"), frm, r.get("first"), r.get("last"),
                          r.get("head"), r.get("n")])
         note = ("노선 " + fmt(len(routes)) + "개. " + str(routes[0].get("note") or "")).strip()

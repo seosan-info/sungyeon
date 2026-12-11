@@ -2597,7 +2597,7 @@ function rtfFetch(nodeId, extra){
   const key = nodeId + '|' + ((extra && extra.skipEnd) ? 's' : '') + ((extra && extra.onlyEnd) ? 'o' : '') + '|' + ((extra && extra.offset) || 0);
   if (RTF.wait[key]) return RTF.wait[key];
   const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-  const tm = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch(e){} }, 18000) : null;
+  const tm = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch(e){} }, 30000) : null;
   const opt = { cache:'no-store' };
   if (ctrl) opt.signal = ctrl.signal;
   const p = fetch(rtfUrl(nodeId, extra), opt)

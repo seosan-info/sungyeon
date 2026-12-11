@@ -2597,24 +2597,26 @@ function rtfUrl(nodeId, extra){
 function rtfFetch(nodeId, extra){
   const key = nodeId + '|' + ((extra && extra.skipEnd) ? 's' : '') + ((extra && extra.onlyEnd) ? 'o' : '') + '|' + ((extra && extra.offset) || 0);
   if (RTF.wait[key]) return RTF.wait[key];
-  /* Worker 가 500(스크립트 오류)을 내는 정류장은 30분 동안 fastest 를 건너뛴다 */
+  /* Worker 500(스크립트 오류)은 0.4초 뒤 1회 다시 시도하고, 그래도 실패하면 그 정류장만 5분 건너뛴다 */
   try {
     const bad = JSON.parse(localStorage.getItem('fastest_bad_' + nodeId) || 'null');
-    if (bad && Date.now() - bad < 30 * 60e3) return Promise.reject(new Error('fastest skip'));
+    if (bad && Date.now() - bad < 5 * 60e3) return Promise.reject(new Error('fastest skip'));
   } catch(e){}
-  const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-  const tm = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch(e){} }, 45000) : null;
-  const opt = { cache:'no-store' };
-  if (ctrl) opt.signal = ctrl.signal;
-  const p = fetch(rtfUrl(nodeId, extra), opt)
-    .then(r => {
+  const one = () => {
+    const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    const tm = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch(e){} }, 45000) : null;
+    const opt = { cache:'no-store' };
+    if (ctrl) opt.signal = ctrl.signal;
+    return fetch(rtfUrl(nodeId, extra), opt).then(r => {
       if (tm) clearTimeout(tm);
-      if (!r.ok){
-        try { localStorage.setItem('fastest_bad_' + nodeId, String(Date.now())); } catch(e){}
-        throw new Error('HTTP ' + r.status);
-      }
+      if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
-    })
+    }, e => { if (tm) clearTimeout(tm); throw e; });
+  };
+  const p = one().catch(e => {
+    if (!/^HTTP 5/.test(String((e && e.message) || ''))) throw e;   /* 5xx 만 0.4초 뒤 1회 재시도 */
+    return new Promise(res => setTimeout(res, 400)).then(one);
+  })
     .then(j => {
       if (!j || j.ok !== true) throw new Error('fastest');
       const part = (j.parts && j.parts[0]) || { nodeId:nodeId, arvl:(j.arvl || []), buses:(j.buses || []) };
@@ -2628,8 +2630,13 @@ function rtfFetch(nodeId, extra){
         part:part
       };
     });
-  const done = p.then(v => { delete RTF.wait[key]; return v; },
-    e => { if (tm) clearTimeout(tm); delete RTF.wait[key]; throw e; });
+  const done = p.catch(e => {
+    if (/^HTTP 5/.test(String((e && e.message) || ''))){
+      try { localStorage.setItem('fastest_bad_' + nodeId, String(Date.now())); } catch(_){}
+    }
+    throw e;
+  }).then(v => { delete RTF.wait[key]; return v; },
+    e => { delete RTF.wait[key]; throw e; });
   RTF.wait[key] = done;
   return done;
 }
@@ -2650,6 +2657,22 @@ function rtFastDir(d){
     outB.forEach(a => { bisNo[String(a.no).replace(/\*/g, '')] = 1; });
     gps.forEach(b => { if (bisNo[String(b.no).replace(/\*/g, '')]) return; if (outG.length < 3) outG.push(b); });
     const res = { bis:outB.slice(0, 3), gps:outG, err:false };
+    /* v3.2 — 다음 노선 묶음(nextOffset)을 1회 더 받아 GPS 후보를 합친다 */
+    const nextOff = list.map(v => (v && v.part && v.part.nextOffset != null) ? Number(v.part.nextOffset) : null)
+      .filter(x => x !== null)[0];
+    if ((res.bis.length || res.gps.length) && res.gps.length < 3 && nextOff !== undefined){
+      return rtfFetch(parts[0].node, Object.assign({}, parts[0], { offset:nextOff })).then(v2 => {
+        if (!v2 || !v2.gps || !v2.gps.length) return res;
+        const seen2 = {}, gps2 = [];
+        res.bis.forEach(a => { seen2[String(a.no).replace(/\*/g, '')] = 1; });
+        res.gps.concat(v2.gps).sort((a, b) => a.away - b.away).forEach(b => {
+          const k = String(b.no).replace(/\*/g, '');
+          if (seen2[k] || gps2.length >= 3) return;
+          seen2[k] = 1; gps2.push(b);
+        });
+        return { bis:res.bis, gps:gps2, err:false };
+      }).catch(() => res);
+    }
     if (res.bis.length || res.gps.length) return res;
     /* 실시간으로 잡히는 차량이 없으면 BIS 도착정보 1회로 보완(방향 대표 정류장) */
     return rtTag('ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList',

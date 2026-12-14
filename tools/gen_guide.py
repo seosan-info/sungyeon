@@ -40,6 +40,18 @@ def slug_id(i: int) -> str:
     return f"g{i}"
 
 
+_RE_HTTP = re.compile(r"^https?://", re.I)
+
+
+def web_url(v) -> str:
+    """값이 실제 웹 주소(http·https)일 때만 그 주소를 돌려준다.
+
+    출처 라벨·조사 메모가 그대로 상대경로 href 가 되어 /guide/trip/ 안에서 404 가 났다(2026-12-14).
+    """
+    s = v.strip() if isinstance(v, str) else ""
+    return s if _RE_HTTP.match(s) else ""
+
+
 # ────────────────────────────────────────────────────────── 동·읍·면 추출
 # 주소(도로명)·지번에서 동·읍·면을 뽑아 /guide/dong/{slug}/ 페이지를 만든다.
 _RO_CHO = ["g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj",
@@ -1073,7 +1085,10 @@ def build_trip_page(site: Site, tabs: list):
             if k.get("kakao"):
                 links.append(f'<a href="{esc(k["kakao"])}" target="_blank" rel="nofollow noopener">카카오맵</a>')
             if k.get("src"):
-                s0 = k["src"][0] if isinstance(k["src"], list) and k["src"] else None
+                # 출처(src)는 http·https 주소일 때만 '공식 안내' 링크로 만든다.
+                # 라벨·조사 메모가 href 가 되면 그 자체가 상대경로가 되어 404 가 났다(2026-12-14).
+                srcs = k["src"] if isinstance(k["src"], list) else []
+                s0 = next((web_url(u) for u in srcs if web_url(u)), None)
                 if s0:
                     links.append(f'<a href="{esc(s0)}" target="_blank" rel="nofollow noopener">공식 안내</a>')
             if links:

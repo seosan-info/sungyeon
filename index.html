@@ -4179,7 +4179,7 @@ function rlocDraw(byId){
     const lat = Number(it.gpslati), lng = Number(it.gpslong);
     if (!isFinite(lat) || !isFinite(lng) || !lat || !lng) return;
     pos.push([lat, lng]);
-    const rno = String(it.routenm == null ? RM.no : it.routenm).replace(/\\*/g, '').trim() || String(RM.no || '');
+    const rno = String(it.routenm == null ? RM.no : it.routenm).replace(/\*/g, '').trim() || String(RM.no || '');
     const vno = String(it.vehicleno == null ? '' : it.vehicleno).trim();
     const stop = String(it.nodenm == null ? '' : it.nodenm).trim();
     const d = rlocDir(it, byId && byId[String(it.routeid || '')]);

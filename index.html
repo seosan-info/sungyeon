@@ -4286,7 +4286,12 @@ const shapeTxt = s => (s === 'loop' ? '순환' : '편도');
 const stopLabel = s => s[0] + '. ' + s[1] + (s[2] ? ' (정류장 ' + s[2] + ')' : '');
 
 /* 시간표 행 오른쪽 '노선도' 버튼 → 정류장 지도 모달, '실시간 위치' → 네이버지도 버스 검색(지금 버스 위치) */
-const naverBusUrl = no => 'https://map.naver.com/p/search/' + encodeURIComponent('서산 ' + no + '번 버스');
+const naverBusUrl = no => {
+  const q = encodeURIComponent('서산 ' + no + '번 버스');
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    ? 'https://m.map.naver.com/bus/search?query=' + q
+    : 'https://map.naver.com/p/search/' + q;
+};
 function liveBtn(no){
   const num = String(no == null ? '' : no).replace(/\*/g, '').trim();
   if (!num) return '';
@@ -4408,7 +4413,7 @@ function openRoute(raw, opts){
     rm.msg.hidden = false;
     rm.msg.textContent = '지도를 불러오는 중입니다…';
     rm.actions.innerHTML = `<a class="rm-btn live" href="${naverBusUrl(no)}" target="_blank" rel="noopener">${svg('bus')}실시간 위치</a>`
-      + `<a class="rm-btn naver" href="${d.naver}" target="_blank" rel="noopener">${svg('pin')}네이버지도로 노선 보기</a>`;
+      + `<a class="rm-btn naver" href="${naverBusUrl(no)}" target="_blank" rel="noopener">${svg('pin')}네이버지도로 노선 보기</a>`;
     rm.note.innerHTML = NOTE_KNOWN;
     rmTabs(d);
     rmCourse(0);
@@ -4426,7 +4431,7 @@ function openRoute(raw, opts){
     rm.msg.textContent = '지도를 불러오는 중입니다…';
     rm.list.innerHTML = '<li class="rm-empty">이 번호 노선의 정류장을 TAGO에서 확인하는 중입니다…</li>';
     rm.actions.innerHTML = `<a class="rm-btn live" href="${naverBusUrl(no)}" target="_blank" rel="noopener">${svg('bus')}실시간 위치</a>`
-      + `<a class="rm-btn naver" href="${(u && u.naver) || naverBusUrl(no)}" target="_blank" rel="noopener">${svg('pin')}네이버지도에서 ${no}번 버스 검색</a>`;
+      + `<a class="rm-btn naver" href="${naverBusUrl(no)}" target="_blank" rel="noopener">${svg('pin')}네이버지도에서 ${no}번 버스 검색</a>`;
     rm.note.hidden = true; rm.note.innerHTML = '';
     rlocStart(no);
     ensureMap().then(m => { if (m && RM.on && RM.no === no){ rlocDraw(); } });

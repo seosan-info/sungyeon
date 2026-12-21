@@ -2764,6 +2764,7 @@ function rtFetch(node){
 /* ── Worker 프록시(?path=) → TAGO items 배열 ──────────────────────── */
 function rtTag(path, params){
   const q = new URLSearchParams();
+  q.set('cityCode', RTOP.city);   /* TAGO 노선·정류장 조회(getRouteAcctoThrghSttnList 등)는 cityCode 필수 — 누락 시 totalCount 0 */
   for (const k in params) if (params[k] != null) q.set(k, params[k]);
   const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
   /* 정류장 전체·노선 정류장 목록은 길게, 개별 노선 조회는 짧게 */
@@ -2822,7 +2823,7 @@ function rtRouteStops(rid){
   const key = 'sungyeon_rt_stops_' + rid;
   const hit = rtStore.get(key, 6 * 3600e3);
   const p = hit ? Promise.resolve(hit)
-    : rtTag('BusRouteInfoInqireService/getRouteAcctoThrghSttnList', { routeId:rid, numOfRows:400 })
+    : rtTag('BusRouteInfoInqireService/getRouteAcctoThrghSttnList', { cityCode:RTOP.city, routeId:rid, numOfRows:400 })
       .then(list => {
         const v = list.map(s => ({ id:String(s.nodeid || ''), nm:String(s.nodenm || '').trim(), ord:Number(s.nodeord) || 0 }))
           .filter(s => s.id && s.ord).sort((a, b) => a.ord - b.ord);
@@ -4105,7 +4106,8 @@ function tagoItems(j){
   return Array.isArray(it) ? it : (it ? [it] : []);
 }
 function tagoPath(p){
-  return fetch(RLOC.path + p + '&_=' + Date.now(), { cache:'no-store' })
+  const c = /[?&]cityCode=/.test(p) ? p : (p + '&cityCode=' + RTOP.city);
+  return fetch(RLOC.path + c + '&_=' + Date.now(), { cache:'no-store' })
     .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
 }
 /* routeId별 정류장 좌표·순서 (세션 캐시) — 진행 방향 계산용 */
@@ -4113,7 +4115,7 @@ function rlocStops(rid){
   if (!rid) return Promise.resolve(null);
   const hit = RLOC.stops[rid];
   if (hit) return hit;
-  const p = tagoPath('BusRouteInfoInqireService/getRouteAcctoThrghSttnList&routeId=' + encodeURIComponent(rid) + '&numOfRows=300&pageNo=1')
+  const p = tagoPath('BusRouteInfoInqireService/getRouteAcctoThrghSttnList&cityCode=' + RTOP.city + '&routeId=' + encodeURIComponent(rid) + '&numOfRows=300&pageNo=1')
     .then(j => tagoItems(j).map(s => ({ ord: Math.round(+s.nodeord), nm: String(s.nodenm || ''), lat: +s.gpslati, lng: +s.gpslong, id: s.nodeid }))
       .filter(s => isFinite(s.lat) && isFinite(s.lng) && isFinite(s.ord)).sort((a, b) => a.ord - b.ord))
     .catch(() => { delete RLOC.stops[rid]; return null; });
@@ -4461,7 +4463,7 @@ function rmDynRoute(no){
       const rts = tagoItems(j).filter(x => String(x.routeno) === num);
       if (!rts.length) throw new Error('no route');
       return Promise.all(rts.slice(0, 4).map(rt =>
-        tagoPath('BusRouteInfoInqireService/getRouteAcctoThrghSttnList&routeId=' + encodeURIComponent(rt.routeid) + '&numOfRows=300')
+        tagoPath('BusRouteInfoInqireService/getRouteAcctoThrghSttnList&cityCode=' + RTOP.city + '&routeId=' + encodeURIComponent(rt.routeid) + '&numOfRows=300')
           .then(j2 => {
             const st = tagoItems(j2).sort((a, b) => (+a.nodeord) - (+b.nodeord))
               .map((s, k) => [k + 1, String(s.nodenm || ''), s.nodeno ? String(s.nodeno) : '', +s.gpslati, +s.gpslong])

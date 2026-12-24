@@ -2790,7 +2790,7 @@ function rtTag(path, params){
   for (const k in params) if (params[k] != null) q.set(k, params[k]);
   const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
   /* 정류장 전체·노선 정류장 목록은 길게, 개별 노선 조회는 짧게 */
-  const ms = /getSttnNoList/.test(path) ? 9000 : (/getSttnThrghRouteList|getRouteAcctoThrghSttnList/.test(path) ? 6000 : 4500);
+  const ms = /getSttnNoList/.test(path) ? 18000 : (/getSttnThrghRouteList|getRouteAcctoThrghSttnList/.test(path) ? 10000 : 4500);
   const timer = ctrl ? setTimeout(() => { try{ ctrl.abort(); }catch(e){} }, ms) : null;
   const opt = { cache:'no-store' };
   if (ctrl) opt.signal = ctrl.signal;

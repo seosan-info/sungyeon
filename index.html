@@ -2797,6 +2797,19 @@ function __busCacheBySuffix(suf){
   } catch(e){}
   return null;
 }
+function __busStopsFailUi(){
+  try {
+    var box = document.getElementById('nstopBody');
+    if (!box) return;
+    if (box.querySelector('.nrow')) return;
+    if (box.innerHTML.indexOf(BUS_DELAY_MSG) >= 0) return;
+    box.innerHTML = '<p class="nstop-empty">' + BUS_DELAY_MSG + '</p>';
+    var t = document.getElementById('nstopLiveTxt');
+    if (t) t.textContent = BUS_DELAY_MSG;
+    var b = document.getElementById('nstopLive');
+    if (b) b.classList.add('is-wait');
+  } catch(e){}
+}
 function __busStopsOld(){
   var best = null;
   try {

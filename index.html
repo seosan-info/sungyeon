@@ -2906,7 +2906,10 @@ function rtTag(path, params){
     .then(j => {
       const it = j && j.response && j.response.body && j.response.body.items;
       const v = (it && it.item !== undefined) ? it.item : it;
-      return Array.isArray(v) ? v : (v && typeof v === 'object' ? [v] : []);
+      if (Array.isArray(v)) return v;
+      if (v && typeof v === 'object') return [v];
+      if (j && j.__te && j.__te !== 'NONE') throw new Error('TAGO ' + j.__te);
+      return [];
     });
 }
 
@@ -3070,6 +3073,7 @@ function rtfFetch(nodeId, extra){
   })
     .then(j => {
       if (!j || j.ok !== true) throw new Error('fastest');
+    if (j.__te && j.__te !== 'NONE' && !((j.arvl || []).length) && !((j.buses || []).length) && !((j.parts && j.parts[0] && ((j.parts[0].arvl || []).length || (j.parts[0].buses || []).length)))) throw new Error('fastest ' + j.__te);
       const part = (j.parts && j.parts[0]) || { nodeId:nodeId, arvl:(j.arvl || []), buses:(j.buses || []) };
       return {
         bis:(part.arvl || []).map(a => ({ no:String(a.no == null ? '' : a.no).trim(),

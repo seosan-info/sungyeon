@@ -2753,7 +2753,7 @@ function __busTopAge(nid){
   return 0;
 }
 function __busTxt(url, ms){
-  ms = ms || 6000;
+  ms = ms || 10000;
   var _nid = __busNodeOf(url);
   var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
   var tm = ctrl ? setTimeout(function(){ try { ctrl.abort(); } catch(e){} }, ms) : null;
@@ -2855,7 +2855,7 @@ if (typeof rtRouteStops === 'function' && !rtRouteStops.__busW){
 if (typeof __busTxt === 'function' && !__busTxt.__busW37){
   var __busTxtRaw37 = __busTxt;
   __busTxt = function(url, ms){
-    ms = ms || 6000;
+    ms = ms || 10000;
     var u = String(url || '');
     var rt = (u.indexOf('action=fastest') >= 0 || u.indexOf('ArvlInfoInqireService') >= 0 || u.indexOf('BusLcInfoInqireService') >= 0 || /[?&]nodeId=/.test(u));
     return __busTxtRaw37(url, ms).catch(function(e){
@@ -2928,7 +2928,7 @@ function rtNormalize(payload){
 }
 
 function rtFetch(node){
-  return __busTxt(RTOP.api + encodeURIComponent(node) + '&_=' + Date.now(), 6000)
+  return __busTxt(RTOP.api + encodeURIComponent(node) + '&_=' + Date.now(), 10000)
     .then(j => rtNormalize(j));
 }
 
@@ -2937,7 +2937,7 @@ function rtTag(path, params){
   const q = new URLSearchParams();
   q.set('cityCode', RTOP.city);   /* TAGO 노선·정류장 조회(getRouteAcctoThrghSttnList 등)는 cityCode 필수 — 누락 시 totalCount 0 */
   for (const k in params) if (params[k] != null) q.set(k, params[k]);
-  return __busTxt(RTOP.tag + path + '&' + q.toString() + '&_=' + Date.now(), 6000)
+  return __busTxt(RTOP.tag + path + '&' + q.toString() + '&_=' + Date.now(), 10000)
     .then(j => {
       const it = j && j.response && j.response.body && j.response.body.items;
       const v = (it && it.item !== undefined) ? it.item : it;
@@ -3101,7 +3101,7 @@ function rtfFetch(nodeId, extra){
     const bad = JSON.parse(localStorage.getItem('fastest_bad_' + nodeId) || 'null');
     if (bad && Date.now() - bad < 5 * 60e3) return Promise.reject(new Error('fastest skip'));
   } catch(e){}
-  const one = () => __busTxt(rtfUrl(nodeId, extra), 6000);
+  const one = () => __busTxt(rtfUrl(nodeId, extra), 10000);
   const p = one().catch(e => {
     if (!/^HTTP 5/.test(String((e && e.message) || ''))) throw e;   /* v3.7: 5xx(504 포함) 0.4초 뒤 1회 재시도 */
     return new Promise(res => setTimeout(res, 400)).then(one);
@@ -4284,7 +4284,7 @@ function tagoItems(j){
 }
 function tagoPath(p){
   const c = /[?&]cityCode=/.test(p) ? p : (p + '&cityCode=' + RTOP.city);
-  return __busTxt(RLOC.path + c + '&_=' + Date.now(), 6000);
+  return __busTxt(RLOC.path + c + '&_=' + Date.now(), 10000);
 }
 /* routeId별 정류장 좌표·순서 (세션 캐시) — 진행 방향 계산용 */
 function rlocStops(rid){
@@ -4426,7 +4426,7 @@ function rlocRender(items, byId){
 function rlocLoad(no){
   if (!RM.on || RM.no !== no) return;
   const seq = ++RLOC.seq;
-  __busTxt(RLOC.api + encodeURIComponent(no) + '&_=' + Date.now(), 6000)
+  __busTxt(RLOC.api + encodeURIComponent(no) + '&_=' + Date.now(), 10000)
     .then(j => {
       if (seq !== RLOC.seq || !RM.on || RM.no !== no) return;
       const items = Array.isArray(j && j.items) ? j.items : [];
